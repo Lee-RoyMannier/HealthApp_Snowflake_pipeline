@@ -120,7 +120,30 @@ Cet utilisateur sera utilisé par Snowflake CLI et pourra être réutilisé dans
 Créer un utilisateur nommé `deployment_user` depuis l'interface Snowflake.
 Cet utilisateur sera utilisé pour exécuter les déploiements et les scripts SQL du projet.
 
-<img width="426" height="54" alt="image" src="https://github.com/user-attachments/assets/48ec89c1-71c3-4c09-a6f6-5066ef836d5f" />
+```
+CREATE OR REPLACE USER deployment_user TYPE=SERVICE;
+```
+
+## Gestion des Roles et des GRANT
+
+```
+create role if not exists dev_sec_ops_role;
+GRANT ROLE dev_sec_ops_role TO USER serviermannier;
+GRANT USAGE ON DATABASE HeathApp TO ROLE dev_sec_ops_role;
+
+USE SECONDARY ROLES NONE;
+ALTER USER serviermannier
+SET default_secondary_roles= ();
+
+GRANT CREATE DATABASE ON ACCOUNT TO ROLE dev_sec_ops_role;
+GRANT CREATE ROLE ON ACCOUNT TO ROLE  dev_sec_ops_role;
+GRANT CREATE USER ON ACCOUNT TO ROLE  dev_sec_ops_role;
+GRANT CREATE WAREHOUSE ON ACCOUNT TO ROLE dev_sec_ops_role;
+GRANT EXECUTE TASK ON ACCOUNT TO ROLE dev_sec_ops_role WITH GRANT OPTION;
+GRANT MANAGE GRANTS ON ACCOUNT TO ROLE dev_sec_ops_role;
+CREATE OR REPLACE WAREHOUSE my_wh WITH WAREHOUSE_SIZE='X-SMALL' 
+INITIALLY_SUSPENDED=TRUE;
+```
 
 ### Authentification par clé RSA
 
@@ -138,6 +161,8 @@ openssl rsa -in rsa_key.p8 -pubout -out rsa_key.pub
 ### Association de la clé publique à l'utilisateur
 ```
 ALTER USER deployment_user  SET RSA_PUBLIC_KEY = 'contenue de la clé RSA'
+
+GRANT ROLE dev_sec_ops_role TO USER deployment_user
 ```
 ### Configuration de Snowflake CLI
 
@@ -158,8 +183,14 @@ snow connection add \
     --authenticator SNOWFLAKE_JWT \
     --private-key-path ./rsa_key.p8 \
     --account <account_identifier> \
+    --role
     --no-interactive
 
+```
+
+=> Dans le fichier config.tom, on rajouter la ligne
+```
+role = "DEV_SEC_OPS_ROLE"
 ```
 ✅ tester la connection
 ```
