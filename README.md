@@ -141,8 +141,6 @@ GRANT CREATE USER ON ACCOUNT TO ROLE  dev_sec_ops_role;
 GRANT CREATE WAREHOUSE ON ACCOUNT TO ROLE dev_sec_ops_role;
 GRANT EXECUTE TASK ON ACCOUNT TO ROLE dev_sec_ops_role WITH GRANT OPTION;
 GRANT MANAGE GRANTS ON ACCOUNT TO ROLE dev_sec_ops_role;
-CREATE OR REPLACE WAREHOUSE my_wh WITH WAREHOUSE_SIZE='X-SMALL' 
-INITIALLY_SUSPENDED=TRUE;
 ```
 
 ### Authentification par clé RSA
@@ -198,3 +196,263 @@ snow --config-file ./config.toml connection test -c default
 ```
 
 Dans un contexte professionnel, la clé privée ne doit jamais être versionnée dans Git. Elle est généralement stockée dans un coffre de secrets (GitHub Secrets, Azure Key Vault, AWS Secrets Manager, etc.).
+
+## Les rôles
+<img width="1133" height="628" alt="image" src="https://github.com/user-attachments/assets/797bc3e7-8197-4f43-a9c6-0e4d6812717f" />
+
+L'utilisateur aura 3 rôles, les 3 étant données par le role dev_sec_ops_role
+
+le rôle devops_role:
+    - doit pouvoir créer un schéma
+    - doit pouvoir créer une table
+    - doit pouvoir créer un stage
+    - doit pouvoir créer des fonctions
+    - doit pouvoir créer des procédures
+    - doit pouvoir créer des pipes
+
+le rôle engineer_role:
+    - doit pouvoir executer les tasks
+
+le rôle application_role:
+    - doit pouvoir lire les données
+    - doit pouvoir exécuter les tasks
+
+## Schéma logique
+
+```mermaid
+flowchart TD
+
+%% =====================
+%% INGESTION (RAW)
+%% =====================
+subgraph RAW["🔵 RAW - Ingestion Layer"]
+    A1[RAW_EVENTS<br/>CSV / JSON ingestion]
+    A2[EVENT_STREAM<br/>Stream incremental]
+    A3[DATA_TO_PROCESS<br/>Buffer processing]
+end
+
+%% =====================
+%% COMMON (ENGINE)
+%% =====================
+subgraph COMMON["⚙️ COMMON - Processing Engine"]
+    
+    B1[CHARGE_DATA<br/>Stream → RAW buffer]
+    
+    B2[DATA_QUALITY<br/>Validation rules]
+    
+    B3[ARRIVEES_TARDIVES<br/>±5 days filter]
+    
+    B4[ENRICH_DATA<br/>Transform → STAGING]
+    
+    B5[LOGGING<br/>Execution tracking]
+    
+    B6[FINALIZE_TRANSFORMATION<br/>Pipeline status]
+    
+    %% Functions
+    B7[UDFs<br/>parse logs / extract fields]
+    
+end
+
+%% =====================
+%% STAGING
+%% =====================
+subgraph STAGING["🟡 STAGING - Structured Data"]
+    
+    C1[STEP_LSC]
+    C2[STEP_SP_UTILS]
+    C3[STEP_EXT_SDM]
+    C4[STEP_STAND_COUNTER]
+    C5[... other components]
+    
+end
+
+%% =====================
+%% ANOMALIES
+%% =====================
+subgraph GOVERNANCE["🚨 Data Governance"]
+    D1[DATA_ANOMALY<br/>invalid + late data]
+end
+
+%% =====================
+%% FLOW
+%% =====================
+
+A1 --> A2
+A2 --> B1
+B1 --> A3
+
+A3 --> B2
+B2 --> D1
+
+B2 --> B3
+B3 --> B4
+
+B4 --> C1
+B4 --> C2
+B4 --> C3
+B4 --> C4
+B4 --> C5
+
+B2 --> B5
+B3 --> B5
+B4 --> B5
+
+B5 --> B6
+
+%% =====================
+%% NOTES
+%% =====================
+classDef raw fill:#1f77b4,color:white,stroke:#0d3b66;
+classDef common fill:#ff7f0e,color:white,stroke:#7a3e00;
+classDef staging fill:#2ca02c,color:white,stroke:#145214;
+classDef gov fill:#d62728,color:white,stroke:#7a0f0f;
+```
+
+# 🚀 Construction du pipeline
+
+Nous allons maintenant déployer l'ensemble des composants Snowflake nécessaires au fonctionnement du pipeline.
+
+L'ordre de création est important car certains objets dépendent des précédents.
+
+## 1. Initialisation de la base de données
+
+Nous commençons par créer la base de données ainsi que les schémas RAW, STAGING et COMMON.
+
+Le schéma RAW constitue la zone d'atterrissage des données. Les événements y sont stockés sans transformation afin de conserver une copie fidèle des données sources.
+
+Script :
+
+```
+    init.sql
+```
+Exécution: 
+```
+snow --config-file ./config.toml sql -f HealthApp/ddl/init.sql 
+```
+
+## Création et gestion des droits
+Afin de respecter le principe du moindre privilège, les accès à la plateforme sont répartis entre plusieurs rôles ayant chacun une responsabilité spécifique.
+
+Les rôles suivants sont créés :
+- DEV_OPS_ROLE : déploiement des objets techniques (tables, stages, procédures, fonctions, pipes).
+- ENGINEER_ROLE : accès en lecture aux données pour l'analyse et la validation.
+- APP_ROLE : exécution des traitements automatisés avec les droits nécessaires sur les données et les tâches Snowflake.
+
+Script :
+
+```
+    rbac.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql -f HealthApp/ddl/RBAC.sql
+```
+
+## Création du File Format
+Les données mis à disposition sont sous 2 formats de donnée:
+    -CSV
+    -JSON
+
+Script :
+
+```
+    file_format.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --role dev_ops_role --database HealthApp -f HealthApp/ddl/file_format.sql 
+```
+
+## Création des Stages
+Les stages sont des espace de stockage interne temporaire permettant l'ingestion de donnée de façon plus facile
+
+Script :
+
+```
+    stages.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --role dev_ops_role --database HealthApp -f HealthApp/ddl/stages.sql 
+```
+
+## Création des snowpipes
+le snowpipe nous permet d'avoir un chargement des données automatique quand il y a présence de nouveau fichiers dans les stages
+
+Script :
+
+```
+    snow_pipes.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --role dev_ops_role --database HealthApp -f HealthApp/ddl/snow_pipes.sql
+```
+
+## Création des fonctions
+Ce fichier sql regroupe toutes les fonctions utile pour la gestion des données
+
+Script :
+
+```
+    functions.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --warehouse my_wh --role dev_ops_role --database HealthApp -f HealthApp/ddl/functions.sql 
+```
+
+## Création des procedures
+Ce fichier sql regroupe toutes les procédures utilisées pour la gestion des données
+
+Script :
+
+```
+    functions.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --warehouse my_wh --role dev_ops_role --database HealthApp -f HealthApp/ddl/functions.sql 
+```
+
+## Création des tables annexes
+Ce fichier sql regroupe toutes les requetes SQL pouvant crééer nos tables
+
+Script :
+
+```
+    create_tables.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --warehouse my_wh --role dev_ops_role --database HealthApp -f HealthApp/ddl/create_tables.sql
+```
+
+## Création du stream
+Un Stream Snowflake est un mécanisme qui garde la trace des lignes ajoutées, modifiées ou supprimées dans une table afin de ne traiter que les changements au lieu de relire toute la table.
+Script :
+
+```
+    streams.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --warehouse my_wh --role dev_ops_role --database HealthApp -f HealthApp/ddl/streams.sql
+```
+
+## Création des tasks
+Les tâches sont un moyen puissant d’automatiser le traitement des données et d’optimiser les procédures commerciales sur votre pipeline de données.
+
+Les tâches peuvent être exécutées à des heures programmées ou peuvent être déclenchées par des événements tels que l’arrivée de nouvelles données dans un flux.
+
+Script :
+
+```
+    tasks.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --warehouse my_wh --role app_role --database HealthApp -f HealthApp/ddl/tasks.sql  
+```
+
+Ensuite il y a plus qu'à mettre les fichiers dans les stages de snowflake.
