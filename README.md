@@ -124,24 +124,6 @@ Cet utilisateur sera utilisé pour exécuter les déploiements et les scripts SQ
 CREATE OR REPLACE USER deployment_user TYPE=SERVICE;
 ```
 
-## Gestion des Roles et des GRANT
-
-```
-create role if not exists dev_sec_ops_role;
-GRANT ROLE dev_sec_ops_role TO USER serviermannier;
-GRANT USAGE ON DATABASE HeathApp TO ROLE dev_sec_ops_role;
-
-USE SECONDARY ROLES NONE;
-ALTER USER serviermannier
-SET default_secondary_roles= ();
-
-GRANT CREATE DATABASE ON ACCOUNT TO ROLE dev_sec_ops_role;
-GRANT CREATE ROLE ON ACCOUNT TO ROLE  dev_sec_ops_role;
-GRANT CREATE USER ON ACCOUNT TO ROLE  dev_sec_ops_role;
-GRANT CREATE WAREHOUSE ON ACCOUNT TO ROLE dev_sec_ops_role;
-GRANT EXECUTE TASK ON ACCOUNT TO ROLE dev_sec_ops_role WITH GRANT OPTION;
-GRANT MANAGE GRANTS ON ACCOUNT TO ROLE dev_sec_ops_role;
-```
 
 ### Authentification par clé RSA
 
@@ -314,23 +296,18 @@ Nous allons maintenant déployer l'ensemble des composants Snowflake nécessaire
 
 L'ordre de création est important car certains objets dépendent des précédents.
 
-## 1. Initialisation de la base de données
-
-Nous commençons par créer la base de données ainsi que les schémas RAW, STAGING et COMMON.
-
-Le schéma RAW constitue la zone d'atterrissage des données. Les événements y sont stockés sans transformation afin de conserver une copie fidèle des données sources.
-
+## Création des roles
 Script :
 
 ```
-    init.sql
+    grant_basic
 ```
-Exécution: 
+Exécution :
 ```
-snow --config-file ./config.toml sql -f HealthApp/ddl/init.sql 
+snow --config-file ./config.toml sql -f  HealthApp/security/grants_basic.sql 
 ```
 
-## Création et gestion des droits
+## Création de la db
 Afin de respecter le principe du moindre privilège, les accès à la plateforme sont répartis entre plusieurs rôles ayant chacun une responsabilité spécifique.
 
 Les rôles suivants sont créés :
@@ -341,11 +318,33 @@ Les rôles suivants sont créés :
 Script :
 
 ```
+    create-db
+```
+Exécution :
+```
+snow --config-file ./config.toml sql -f  HealthApp/ddl/create_db.sql
+```
+
+## Finalisation des GRANTS
+Script :
+
+```
     rbac.sql
 ```
 Exécution :
 ```
-snow --config-file ./config.toml sql -f HealthApp/ddl/RBAC.sql
+snow --config-file ./config.toml sql -f  HealthApp/ddl/rbac.sql
+```
+
+## Création de table table RAW
+Script :
+
+```
+    init.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --database HealthApp --warehouse my_wh --role dev_ops_role -f HealthApp/ddl/init.sql 
 ```
 
 ## Création du File Format
@@ -360,7 +359,7 @@ Script :
 ```
 Exécution :
 ```
-snow --config-file ./config.toml sql --role dev_ops_role --database HealthApp -f HealthApp/ddl/file_format.sql 
+snow --config-file ./config.toml sql --database HealthApp --warehouse my_wh --role dev_ops_role -f HealthApp/ddl/file_format.sql
 ```
 
 ## Création des Stages
@@ -373,7 +372,7 @@ Script :
 ```
 Exécution :
 ```
-snow --config-file ./config.toml sql --role dev_ops_role --database HealthApp -f HealthApp/ddl/stages.sql 
+snow --config-file ./config.toml sql --database HealthApp --warehouse my_wh --role dev_ops_role -f HealthApp/ddl/stages.sql 
 ```
 
 ## Création des snowpipes
@@ -386,7 +385,7 @@ Script :
 ```
 Exécution :
 ```
-snow --config-file ./config.toml sql --role dev_ops_role --database HealthApp -f HealthApp/ddl/snow_pipes.sql
+snow --config-file ./config.toml sql --database HealthApp --warehouse my_wh --role dev_ops_role -f HealthApp/ddl/snow_pipes.sql 
 ```
 
 ## Création des fonctions
@@ -408,11 +407,11 @@ Ce fichier sql regroupe toutes les procédures utilisées pour la gestion des do
 Script :
 
 ```
-    functions.sql
+    procedures.sql
 ```
 Exécution :
 ```
-snow --config-file ./config.toml sql --warehouse my_wh --role dev_ops_role --database HealthApp -f HealthApp/ddl/functions.sql 
+snow --config-file ./config.toml sql --warehouse my_wh --role dev_ops_role --database HealthApp -f HealthApp/ddl/procedures.sql 
 ```
 
 ## Création des tables annexes
@@ -455,4 +454,19 @@ Exécution :
 snow --config-file ./config.toml sql --warehouse my_wh --role app_role --database HealthApp -f HealthApp/ddl/tasks.sql  
 ```
 
-Ensuite il y a plus qu'à mettre les fichiers dans les stages de snowflake.
+## Exécution des tasks
+
+Script :
+
+```
+    init_tasks.sql
+```
+Exécution :
+```
+snow --config-file ./config.toml sql --warehouse my_wh --role app_role --database HealthApp -f HealthApp/ddl/init_tasks.sql  
+```
+
+## Ingestion des fichier dans les stages
+```
+snow --config-file ./config.toml stage copy ./HealthApp/data/test_last.log  @HealthApp.raw.internal_csv_stage --database HealthApp --role dev_ops_role
+```
