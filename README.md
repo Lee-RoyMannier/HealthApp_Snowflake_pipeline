@@ -202,97 +202,139 @@ le rôle application_role:
 ## Schéma logique
 
 ```mermaid
-flowchart TD
+flowchart LR
 
-%% =====================
-%% INGESTION (RAW)
-%% =====================
-subgraph RAW["🔵 RAW - Ingestion Layer"]
-    A1[RAW_EVENTS<br/>CSV / JSON ingestion]
-    A2[EVENT_STREAM<br/>Stream incremental]
-    A3[DATA_TO_PROCESS<br/>Buffer processing]
-end
+    %% =========================
+    %% RAW
+    %% =========================
 
-%% =====================
-%% COMMON (ENGINE)
-%% =====================
-subgraph COMMON["⚙️ COMMON - Processing Engine"]
-    
-    B1[CHARGE_DATA<br/>Stream → RAW buffer]
-    
-    B2[DATA_QUALITY<br/>Validation rules]
-    
-    B3[ARRIVEES_TARDIVES<br/>±5 days filter]
-    
-    B4[ENRICH_DATA<br/>Transform → STAGING]
-    
-    B5[LOGGING<br/>Execution tracking]
-    
-    B6[FINALIZE_TRANSFORMATION<br/>Pipeline status]
-    
-    %% Functions
-    B7[UDFs<br/>parse logs / extract fields]
-    
-end
+    subgraph RAW
+        RAW_EVENTS["raw.raw_events"]
+        DATA_TO_PROCESS["raw.data_to_process"]
+        DATA_ANOMALY["raw.data_anomaly"]
+        ARRIVE_TARDIVES["raw.arrive_tardives"]
+        PIPELINE_STATUS["raw.transformation_pipeline_status"]
 
-%% =====================
-%% STAGING
-%% =====================
-subgraph STAGING["🟡 STAGING - Structured Data"]
-    
-    C1[STEP_LSC]
-    C2[STEP_SP_UTILS]
-    C3[STEP_EXT_SDM]
-    C4[STEP_STAND_COUNTER]
-    C5[... other components]
-    
-end
+        EVENT_STREAM["raw.event_stream (STREAM)"]
+    end
 
-%% =====================
-%% ANOMALIES
-%% =====================
-subgraph GOVERNANCE["🚨 Data Governance"]
-    D1[DATA_ANOMALY<br/>invalid + late data]
-end
+    %% =========================
+    %% STAGING
+    %% =========================
 
-%% =====================
-%% FLOW
-%% =====================
+    subgraph STAGING
 
-A1 --> A2
-A2 --> B1
-B1 --> A3
+        STEP_DATA_CACHE["staging.step_data_cache"]
+        STEP_SP_UTILS["staging.step_sp_utils"]
+        STEP_LSC["staging.step_lsc"]
+        STEP_NOTIFICATION_UTIL["staging.step_notification_util"]
+        STEP_EXT_SDM["staging.step_ext_sdm"]
+        STEP_HGNH["staging.step_hgnh"]
+        STEP_SCREEN_UTIL["staging.step_screen_util"]
+        STEP_STAND_REPORT_RECEIVER["staging.step_stand_report_receiver"]
+        STEP_STAND_STEP_COUNTER["staging.step_stand_step_counter"]
+        STEP_STAND_STEP_DATA_MANAGER["staging.step_stand_step_data_manager"]
+        STEP_FLUSHABLE_STEP_DATA_CACHE["staging.step_flushable_step_data_cache"]
 
-A3 --> B2
-B2 --> D1
+        HIH_HI_APP_UTIL["staging.hih_hi_app_util"]
+        HIH_HI_SYNC_UTIL["staging.hih_hi_sync_util"]
+        HIH_HI_SYNC_CONTROL["staging.hih_hi_sync_control"]
+        HIH_HI_HEALTH_BINDER["staging.hih_hi_health_binder"]
+        HIH_HI_HEALTH_DATA_INSERT_STORE["staging.hih_hi_health_data_insert_store"]
+        HIH_HI_BROADCAST_UTIL["staging.hih_hi_broadcast_util"]
 
-B2 --> B3
-B3 --> B4
+        HIH_LISTENER_MANAGER["staging.hih_listener_manager"]
+        HIH_DATA_STAT_MANAGER["staging.hih_data_stat_manager"]
 
-B4 --> C1
-B4 --> C2
-B4 --> C3
-B4 --> C4
-B4 --> C5
+    end
 
-B2 --> B5
-B3 --> B5
-B4 --> B5
+    %% =========================
+    %% COMMON
+    %% =========================
 
-B5 --> B6
+    subgraph COMMON
 
-%% =====================
-%% NOTES
-%% =====================
-classDef raw fill:#1f77b4,color:white,stroke:#0d3b66;
-classDef common fill:#ff7f0e,color:white,stroke:#7a3e00;
-classDef staging fill:#2ca02c,color:white,stroke:#145214;
-classDef gov fill:#d62728,color:white,stroke:#7a0f0f;
+        LOGGING["common.logging"]
+
+        CHARGE_DATA["charge_data()"]
+        DETECT_ARRIVE_TARDIVES["detect_arrive_tardives()"]
+
+        TASK_CHARGE["TASK charge_into_stream"]
+        TASK_ARRIVE["TASK arrive_tardives"]
+        TASK_FINALIZE["TASK finalize_transformation"]
+
+    end
+
+
+    %% =========================
+    %% PIPELINE
+    %% =========================
+
+    RAW_EVENTS --> EVENT_STREAM
+
+    EVENT_STREAM --> TASK_CHARGE
+    TASK_CHARGE --> CHARGE_DATA
+    CHARGE_DATA --> DATA_TO_PROCESS
+
+    DATA_TO_PROCESS --> TASK_ARRIVE
+    TASK_ARRIVE --> DETECT_ARRIVE_TARDIVES
+    DETECT_ARRIVE_TARDIVES --> ARRIVE_TARDIVES
+
+    DATA_TO_PROCESS --> STEP_DATA_CACHE
+    DATA_TO_PROCESS --> STEP_SP_UTILS
+    DATA_TO_PROCESS --> STEP_LSC
+    DATA_TO_PROCESS --> STEP_NOTIFICATION_UTIL
+    DATA_TO_PROCESS --> STEP_EXT_SDM
+    DATA_TO_PROCESS --> STEP_HGNH
+    DATA_TO_PROCESS --> STEP_SCREEN_UTIL
+    DATA_TO_PROCESS --> STEP_STAND_REPORT_RECEIVER
+    DATA_TO_PROCESS --> STEP_STAND_STEP_COUNTER
+    DATA_TO_PROCESS --> STEP_STAND_STEP_DATA_MANAGER
+    DATA_TO_PROCESS --> STEP_FLUSHABLE_STEP_DATA_CACHE
+
+    DATA_TO_PROCESS --> HIH_HI_APP_UTIL
+    DATA_TO_PROCESS --> HIH_HI_SYNC_UTIL
+    DATA_TO_PROCESS --> HIH_HI_SYNC_CONTROL
+    DATA_TO_PROCESS --> HIH_HI_HEALTH_BINDER
+    DATA_TO_PROCESS --> HIH_HI_HEALTH_DATA_INSERT_STORE
+    DATA_TO_PROCESS --> HIH_HI_BROADCAST_UTIL
+
+    DATA_TO_PROCESS --> HIH_LISTENER_MANAGER
+    DATA_TO_PROCESS --> HIH_DATA_STAT_MANAGER
+
+    TASK_FINALIZE --> PIPELINE_STATUS
+
+    TASK_CHARGE --> LOGGING
+    TASK_ARRIVE --> LOGGING
+    TASK_FINALIZE --> LOGGING
 ```
 
 # 🚀 Construction du pipeline
 
 Nous allons maintenant déployer l'ensemble des composants Snowflake nécessaires au fonctionnement du pipeline.
+
+```mermaid
+flowchart LR
+
+    A[File .log] --> B[Internal Stage]
+    B --> C[Snowpipe]
+
+    C --> D[raw.events]
+
+    D --> E[raw.event_stream]
+
+    E --> F[Task charge_into_stream]
+    F --> G[raw.data_to_process]
+
+    G --> H[Task arrive_tardives]
+    H --> I[raw.arrive_tardives]
+
+    G --> J[Task transformation]
+    J --> K[staging.health_data]
+
+    K --> L[Tasks métier]
+    L --> M[logging]
+```
 
 L'ordre de création est important car certains objets dépendent des précédents.
 
